@@ -965,18 +965,21 @@ fn cut_off(user: &str, repos: &[Repo], logged_in: bool) -> Option<String> {
         .then(|| format!("{user}: only the {max} most recently pushed repos are loaded"))
 }
 
+/// Where to list `user`'s repos. GitHub lists private repos only when asked for "my" repos,
+/// not by name.
+fn endpoint(user: &str, login: Option<&str>) -> String {
+    match login {
+        Some(login) if login.eq_ignore_ascii_case(user) => "user/repos?affiliation=owner&".into(),
+        _ => format!("users/{user}/repos?"),
+    }
+}
+
 /// Fetches several accounts at a time; results are in the order of `users`.
 fn fetch_users(users: &[String], login: Option<&Login>) -> Vec<Result<Vec<Repo>, String>> {
     let fetch = |user: &String| {
-        // GitHub lists private repos only when asked for "my" repos, not by name.
-        let endpoint = match login {
-            Some(login) if login.name.eq_ignore_ascii_case(user) => {
-                "user/repos?affiliation=owner&".into()
-            }
-            _ => format!("users/{user}/repos?"),
-        };
+        let path = endpoint(user, login.map(|login| login.name.as_str()));
         let token = login.map(|login| login.token.as_str());
-        fetch_repos(&endpoint, token).map_err(|e| format!("{user}: {e}"))
+        fetch_repos(&path, token).map_err(|e| format!("{user}: {e}"))
     };
     let mut results = Vec::new();
     for batch in users.chunks(PARALLEL) {
@@ -1876,6 +1879,13 @@ mod tests {
         std::fs::remove_dir_all(&dir).unwrap();
         assert!(result.unwrap_err().contains("already exists"));
         assert!(kept);
+    }
+
+    #[test]
+    fn own_name_asks_for_private_repos() {
+        assert_eq!(endpoint("Me", Some("me")), "user/repos?affiliation=owner&");
+        assert_eq!(endpoint("ann", Some("me")), "users/ann/repos?");
+        assert_eq!(endpoint("me", None), "users/me/repos?");
     }
 
     #[test]
