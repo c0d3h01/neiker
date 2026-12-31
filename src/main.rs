@@ -1149,6 +1149,11 @@ fn clone_repo(
         .stdin(Stdio::null())
         .stdout(Stdio::null())
         .stderr(Stdio::piped());
+    // An abrupt kill (taskkill /F on Windows) leaves git no time to delete its half folder.
+    // shortcut: a folder someone else makes between this check and git's start is deleted on
+    // failure too; fine for one person at a terminal.
+    let target = dir.join(name);
+    let fresh = !target.exists();
     let mut child = {
         // Held while starting, so a stop cannot slip in between and miss this clone.
         let mut running = running.lock().unwrap();
@@ -1182,10 +1187,13 @@ fn clone_repo(
     }
     let status = child.wait().map_err(|e| e.to_string())?;
     if status.success() {
-        Ok(())
-    } else {
-        Err(errors.trim().to_string())
+        return Ok(());
     }
+    if fresh {
+        // Nothing to do when git removed it already.
+        let _ = std::fs::remove_dir_all(&target);
+    }
+    Err(errors.trim().to_string())
 }
 
 enum Update {
@@ -1853,6 +1861,21 @@ mod tests {
             |_, _| {},
         );
         assert_eq!(result, Err("stopped".into()));
+    }
+
+    #[test]
+    fn failed_clone_never_deletes_a_folder_that_was_there() {
+        let dir = env::temp_dir().join(format!("neiker-test-{}", std::process::id()));
+        let keep = dir.join("me/a/keep.txt");
+        std::fs::create_dir_all(keep.parent().unwrap()).unwrap();
+        std::fs::write(&keep, "mine").unwrap();
+        // git refuses a non-empty folder before it goes online.
+        let running = Running::new(Some(Vec::new()));
+        let result = clone_repo("me/a", &dir, &Access::default(), &running, |_, _| {});
+        let kept = keep.exists();
+        std::fs::remove_dir_all(&dir).unwrap();
+        assert!(result.unwrap_err().contains("already exists"));
+        assert!(kept);
     }
 
     #[test]
