@@ -395,11 +395,7 @@ impl App {
             KeyCode::Tab => return Action::ChooseLogin,
             KeyCode::Esc if self.repos.is_empty() => return Action::Quit,
             KeyCode::Esc => self.users = None,
-            KeyCode::Backspace => {
-                input.pop();
-            }
-            KeyCode::Char(c) => input.push(c),
-            _ => {}
+            _ => edit(input, code),
         }
         Action::Continue
     }
@@ -438,11 +434,7 @@ impl App {
                 return Action::LogIn(Method::Token(token));
             }
             KeyCode::Esc => self.token = None,
-            KeyCode::Backspace => {
-                input.pop();
-            }
-            KeyCode::Char(c) => input.push(c),
-            _ => {}
+            _ => edit(input, code),
         }
         Action::Continue
     }
@@ -462,11 +454,7 @@ impl App {
                 self.folder = None;
             }
             KeyCode::Esc => self.folder = None,
-            KeyCode::Backspace => {
-                input.pop();
-            }
-            KeyCode::Char(c) => input.push(c),
-            _ => {}
+            _ => edit(input, code),
         }
     }
 
@@ -506,7 +494,11 @@ impl App {
 
     fn on_key(&mut self, key: KeyEvent) -> Action {
         if key.modifiers.contains(KeyModifiers::CONTROL) {
-            if let (KeyCode::Char('u'), Some(input)) = (key.code, &mut self.folder) {
+            // The box that gets the keys, in the order checked below; none while the menu is open.
+            let open = (self.token.as_mut())
+                .or(self.users.as_mut())
+                .or(self.folder.as_mut());
+            if let (KeyCode::Char('u'), Some(input), None) = (key.code, open, &self.menu) {
                 input.clear();
             }
             return if key.code == KeyCode::Char('c') {
@@ -832,6 +824,17 @@ impl App {
                 }
             }
         }
+    }
+}
+
+/// Typing and Backspace in a text box.
+fn edit(input: &mut String, code: KeyCode) {
+    match code {
+        KeyCode::Backspace => {
+            input.pop();
+        }
+        KeyCode::Char(c) => input.push(c),
+        _ => {}
     }
 }
 
@@ -1886,6 +1889,24 @@ mod tests {
         assert_eq!(endpoint("Me", Some("me")), "user/repos?affiliation=owner&");
         assert_eq!(endpoint("ann", Some("me")), "users/ann/repos?");
         assert_eq!(endpoint("me", None), "users/me/repos?");
+    }
+
+    #[test]
+    fn ctrl_u_empties_every_box() {
+        let ctrl_u = KeyEvent::new(KeyCode::Char('u'), KeyModifiers::CONTROL);
+        let mut app = app(vec![repo("me/a", 1, None)]);
+        for open in [
+            |app: &mut App| app.users = Some(String::new()),
+            |app: &mut App| app.token = Some(String::new()),
+            |app: &mut App| app.edit_folder(),
+        ] {
+            open(&mut app);
+            press(&mut app, "ab");
+            app.on_key(KeyCode::Backspace.into());
+            app.on_key(ctrl_u);
+            let input = app.token.take().or(app.users.take()).or(app.folder.take());
+            assert_eq!(input.as_deref(), Some(""));
+        }
     }
 
     #[test]
