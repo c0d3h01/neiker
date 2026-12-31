@@ -164,7 +164,7 @@ pub fn connect(method: &Method) -> Result<Option<Login>, String> {
         return Ok(None);
     }
     let token = method.token()?;
-    let user: User = crate::api("user", Some(&token))?
+    let user: User = crate::github::api("user", Some(&token))?
         .body_mut()
         .read_json()
         .map_err(|e| format!("unexpected answer ({e})"))?;
